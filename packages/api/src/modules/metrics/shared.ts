@@ -111,5 +111,28 @@ export const deleteMetricsCache = async (kv: KVNamespace | null, cacheKey: strin
   await kv.delete(cacheKey);
 };
 
+/** Returns the cached value when valid; otherwise loads it and caches it for the metrics TTL. */
+export const readThroughCache = async <T>(
+  cache: KVNamespace | null,
+  cacheKey: string,
+  isValid: (value: unknown) => value is T,
+  load: () => Promise<T>,
+): Promise<T> => {
+  const cached = await readMetricsCache<unknown>(cache, cacheKey);
+  if (isValid(cached)) {
+    return cached;
+  }
+
+  const value = await load();
+  try {
+    await writeMetricsCache(cache, cacheKey, value);
+  } catch {
+    // Cache write failures must not fail the request.
+  }
+  return value;
+};
+
+export const isCachedNumber = (value: unknown): value is number => typeof value === "number";
+
 export const metricsCacheTtlSeconds = METRICS_CACHE_TTL_SECONDS;
 export const dailyCounterTtlSeconds = DAILY_COUNTER_TTL_SECONDS;

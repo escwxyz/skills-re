@@ -683,7 +683,9 @@ export const appRouter = {
     checkExisting: publicProcedure.skills.checkExisting.handler(({ input }) =>
       checkExistingSkill(input),
     ),
-    count: publicProcedure.skills.count.handler(() => countSkills()),
+    count: publicProcedure.skills.count.handler(({ context }) =>
+      countSkills(context.metrics?.METRICS_CACHE ?? null),
+    ),
     save: apiUserProcedure.skills.save.handler(async ({ input, context }) => {
       try {
         const result = await saveSkillToCollection(
@@ -751,7 +753,9 @@ export const appRouter = {
       getSkillsHistoryInfo(input as { skillIds: string[] }),
     ),
     list: publicProcedure.skills.list.handler(({ input }) => listSkills(input)),
-    countAuthors: publicProcedure.skills.countAuthors.handler(() => countAuthors()),
+    countAuthors: publicProcedure.skills.countAuthors.handler(({ context }) =>
+      countAuthors(context.metrics?.METRICS_CACHE ?? null),
+    ),
     listAuthors: publicProcedure.skills.listAuthors.handler(({ input }) => listAuthors(input)),
     listMine: protectedProcedure.skills.listMine.handler(({ input, context }) =>
       listMineSkills({ limit: input?.limit, userId: context.session.user.id }),
@@ -829,7 +833,9 @@ export const appRouter = {
     }),
   },
   tags: {
-    count: publicProcedure.tags.count.handler(() => countTags()),
+    count: publicProcedure.tags.count.handler(({ context }) =>
+      countTags(context.metrics?.METRICS_CACHE ?? null),
+    ),
     getBySlug: publicProcedure.tags.getBySlug.handler(({ input }) => getTagBySlug(input)),
     getTopSkillsBySlug: publicProcedure.tags.getTopSkillsBySlug.handler(({ input }) =>
       getTagTopSkillsBySlug(input),
@@ -841,8 +847,11 @@ export const appRouter = {
     listIndexable: publicProcedure.tags.listIndexable.handler(({ input }) =>
       listIndexableTags(input as { limit?: number; minCount?: number } | undefined),
     ),
-    listPage: publicProcedure.tags.listPage.handler(({ input }) =>
-      listTagsPage(input as { cursor?: string; limit?: number } | undefined),
+    listPage: publicProcedure.tags.listPage.handler(({ input, context }) =>
+      listTagsPage(
+        input as { cursor?: string; limit?: number } | undefined,
+        context.metrics?.METRICS_CACHE ?? null,
+      ),
     ),
   },
 };

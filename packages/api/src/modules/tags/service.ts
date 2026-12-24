@@ -1,6 +1,7 @@
 import { toValidSearchSkillItem } from "../shared/search-skill";
 import type { SearchSkillRow, toSearchSkillItem } from "../shared/search-skill";
 import { createDepGetter } from "../shared/deps";
+import { isCachedNumber, readThroughCache } from "../metrics/shared";
 import type { CategorySlug } from "../categories/taxonomy";
 
 import { getIndexableTagMinCount, isTagIndexable } from "./indexable";
@@ -203,6 +204,9 @@ const createDefaultTagsDeps = async (): Promise<TagsServiceDeps> => {
 
 const DEFAULT_NEW_TAG_MATCH_SCORE_THRESHOLD = 0.9;
 
+// count(*) on D1 scans every active tag row, so the total is cached in KV between requests.
+export const PUBLIC_TAGS_COUNT_CACHE_KEY = "tags:public-count:v1";
+
 export const createTagsService = (overrides: Partial<TagsServiceDeps> = {}) => {
   let defaultDepsPromise: Promise<TagsServiceDeps> | null = null;
 
@@ -214,9 +218,11 @@ export const createTagsService = (overrides: Partial<TagsServiceDeps> = {}) => {
   const getDep = createDepGetter(overrides, getDefaultDeps);
 
   const tagsService = {
-    async count() {
+    async count(cache: KVNamespace | null = null) {
       const countTags = await getDep("countTags");
-      return await countTags();
+      return await readThroughCache(cache, PUBLIC_TAGS_COUNT_CACHE_KEY, isCachedNumber, async () =>
+        Number(await countTags()),
+      );
     },
 
     async getBySlug(input: { slug: string }) {
@@ -289,12 +295,9 @@ export const createTagsService = (overrides: Partial<TagsServiceDeps> = {}) => {
       return rows.filter((row) => row.status === "active");
     },
 
-    async listPage(input?: { cursor?: string; limit?: number }) {
-      const [countTags, listTagsPage] = await Promise.all([
-        getDep("countTags"),
-        getDep("listTagsPage"),
-      ]);
-      const [page, totalCount] = await Promise.all([listTagsPage(input), countTags()]);
+    async listPage(input?: { cursor?: string; limit?: number }, cache: KVNamespace | null = null) {
+      const listTagsPage = await getDep("listTagsPage");
+      const [page, totalCount] = await Promise.all([listTagsPage(input), tagsService.count(cache)]);
 
       return {
         items: page.page,
@@ -434,8 +437,8 @@ export const createTagsService = (overrides: Partial<TagsServiceDeps> = {}) => {
   return tagsService;
 };
 
-export async function countTagsPublic() {
-  return await createTagsService().count();
+export async function countTagsPublic(cache: KVNamespace | null = null) {
+  return await createTagsService().count(cache);
 }
 
 export async function listTagsPublic(input?: { all?: boolean; limit?: number }) {
@@ -454,8 +457,11 @@ export async function listTagsForSeoPublic(input?: { limit?: number }) {
   return await createTagsService().listForSeo(input);
 }
 
-export async function listTagsPagePublic(input?: { cursor?: string; limit?: number }) {
-  return await createTagsService().listPage(input);
+export async function listTagsPagePublic(
+  input?: { cursor?: string; limit?: number },
+  cache: KVNamespace | null = null,
+) {
+  return await createTagsService().listPage(input, cache);
 }
 
 export async function listIndexableTagsPublic(input?: { limit?: number; minCount?: number }) {

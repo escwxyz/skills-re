@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { asTagId } from "@skills-re/db/utils";
-import { createTagsService } from "./service";
+import { PUBLIC_TAGS_COUNT_CACHE_KEY, createTagsService } from "./service";
 
 describe("tags service", () => {
   test("maps list rows directly", async () => {
@@ -251,6 +251,33 @@ describe("tags service", () => {
       },
     ]);
     expect(calls).toEqual([{ limit: 12 }]);
+  });
+
+  test("caches the tags count and reuses it for the paginated total", async () => {
+    let dbCalls = 0;
+    const store = new Map<string, string>();
+    const cache = {
+      get: (key: string, type?: string) => {
+        const raw = store.get(key) ?? null;
+        return Promise.resolve(raw !== null && type === "json" ? JSON.parse(raw) : raw);
+      },
+      put: (key: string, value: string) => {
+        store.set(key, value);
+        return Promise.resolve();
+      },
+    } as unknown as KVNamespace;
+    const service = createTagsService({
+      countTags: () => {
+        dbCalls += 1;
+        return 11;
+      },
+      listTagsPage: () => Promise.resolve({ continueCursor: "", isDone: true, page: [] }),
+    });
+
+    await expect(service.count(cache)).resolves.toBe(11);
+    await expect(service.listPage(undefined, cache)).resolves.toMatchObject({ totalCount: 11 });
+    expect(dbCalls).toBe(1);
+    expect(store.get(PUBLIC_TAGS_COUNT_CACHE_KEY)).toBe("11");
   });
 
   test("counts tags", async () => {

@@ -6,6 +6,8 @@ import type { SkillsUploadContentPayload } from "../../types";
 import { encodeRepoCursor } from "../repos/cursor";
 import type { SearchSkillRow } from "../shared/search-skill";
 import {
+  PUBLIC_AUTHORS_COUNT_CACHE_KEY,
+  PUBLIC_SKILLS_COUNT_CACHE_KEY,
   aiSearch,
   createSkillsService,
   submitGithubPreparedPublic,
@@ -23,6 +25,18 @@ const createDeferred = <T>() => {
 
   return { promise, reject, resolve };
 };
+
+const createMemoryKv = (store: Map<string, string>) =>
+  ({
+    get: (key: string, type?: string) => {
+      const raw = store.get(key) ?? null;
+      return Promise.resolve(raw !== null && type === "json" ? JSON.parse(raw) : raw);
+    },
+    put: (key: string, value: string) => {
+      store.set(key, value);
+      return Promise.resolve();
+    },
+  }) as unknown as KVNamespace;
 
 describe("skills service", () => {
   test("returns paginated authors from the public authors list contract", async () => {
@@ -96,6 +110,79 @@ describe("skills service", () => {
         sort: "alphabetical",
       },
     ]);
+  });
+
+  test("serves the public skills count from cache without querying the database", async () => {
+    let dbCalls = 0;
+    const store = new Map<string, string>([[PUBLIC_SKILLS_COUNT_CACHE_KEY, "42"]]);
+    const cache = createMemoryKv(store);
+    const service = createSkillsService({
+      countSkills: () => {
+        dbCalls += 1;
+        return Promise.resolve(7);
+      },
+    });
+
+    await expect(service.count(cache)).resolves.toBe(42);
+    expect(dbCalls).toBe(0);
+  });
+
+  test("queries and caches the public skills count on a cache miss", async () => {
+    let dbCalls = 0;
+    const store = new Map<string, string>();
+    const cache = createMemoryKv(store);
+    const service = createSkillsService({
+      countSkills: () => {
+        dbCalls += 1;
+        return Promise.resolve(7);
+      },
+    });
+
+    await expect(service.count(cache)).resolves.toBe(7);
+    await expect(service.count(cache)).resolves.toBe(7);
+    expect(dbCalls).toBe(1);
+    expect(store.get(PUBLIC_SKILLS_COUNT_CACHE_KEY)).toBe("7");
+  });
+
+  test("falls back to the database count when the cache write fails", async () => {
+    const cache = {
+      get: () => Promise.resolve(null),
+      put: () => Promise.reject(new Error("kv unavailable")),
+    } as unknown as KVNamespace;
+    const service = createSkillsService({ countSkills: () => Promise.resolve(3) });
+
+    await expect(service.count(cache)).resolves.toBe(3);
+  });
+
+  test("queries and caches the public authors count on a cache miss", async () => {
+    let dbCalls = 0;
+    const store = new Map<string, string>();
+    const cache = createMemoryKv(store);
+    const service = createSkillsService({
+      countAuthors: () => {
+        dbCalls += 1;
+        return Promise.resolve({ authorsCount: 12, verifiedCount: 4 });
+      },
+    });
+
+    await service.countAuthors(cache);
+    await expect(service.countAuthors(cache)).resolves.toEqual({
+      authorsCount: 12,
+      verifiedCount: 4,
+    });
+    expect(dbCalls).toBe(1);
+  });
+
+  test("ignores a malformed cached authors count and queries the database", async () => {
+    const store = new Map<string, string>([[PUBLIC_AUTHORS_COUNT_CACHE_KEY, "5"]]);
+    const service = createSkillsService({
+      countAuthors: () => Promise.resolve({ authorsCount: 12, verifiedCount: 4 }),
+    });
+
+    await expect(service.countAuthors(createMemoryKv(store))).resolves.toEqual({
+      authorsCount: 12,
+      verifiedCount: 4,
+    });
   });
 
   test("counts public authors with verified coverage", async () => {

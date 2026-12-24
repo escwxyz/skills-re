@@ -9,6 +9,7 @@ import type {
 
 import { buildAiSearchResult } from "../ai-search";
 import type { AiSearchResult } from "../ai-search";
+import { isCachedNumber, readThroughCache } from "../metrics/shared";
 import { findSnapshotByContentHashes } from "../snapshots/repo";
 import type { SearchSkillRow } from "../shared/search-skill";
 import { toSearchSkillItem, toValidSearchSkillItem } from "../shared/search-skill";
@@ -434,6 +435,16 @@ const observeShadowComparison = (
   void guardedObservation;
 };
 
+// count(*) on D1 scans every public row, so the total is cached in KV between requests.
+export const PUBLIC_SKILLS_COUNT_CACHE_KEY = "skills:public-count:v1";
+export const PUBLIC_AUTHORS_COUNT_CACHE_KEY = "skills:public-authors-count:v1";
+
+const isAuthorCountRow = (value: unknown): value is AuthorCountRow =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as AuthorCountRow).authorsCount === "number" &&
+  typeof (value as AuthorCountRow).verifiedCount === "number";
+
 export const createSkillsService = (overrides: Partial<SkillsServiceDeps> = {}) => {
   const deps = {
     ...defaultDeps,
@@ -453,12 +464,22 @@ export const createSkillsService = (overrides: Partial<SkillsServiceDeps> = {}) 
       return await deps.checkReposExistingByOwner(input.repoOwner);
     },
 
-    async count() {
-      return await deps.countSkills();
+    async count(cache: KVNamespace | null = null) {
+      return await readThroughCache(
+        cache,
+        PUBLIC_SKILLS_COUNT_CACHE_KEY,
+        isCachedNumber,
+        deps.countSkills,
+      );
     },
 
-    async countAuthors() {
-      return await deps.countAuthors();
+    async countAuthors(cache: KVNamespace | null = null) {
+      return await readThroughCache(
+        cache,
+        PUBLIC_AUTHORS_COUNT_CACHE_KEY,
+        isAuthorCountRow,
+        deps.countAuthors,
+      );
     },
 
     async getAuthorByHandle(input: { handle: string }) {
@@ -802,12 +823,12 @@ export async function checkExistingRepository(input: { repoOwner: string }) {
   return await skillsService.checkExistingRepository(input);
 }
 
-export async function countSkillsPublic() {
-  return await skillsService.count();
+export async function countSkillsPublic(cache: KVNamespace | null = null) {
+  return await skillsService.count(cache);
 }
 
-export async function countAuthorsPublic() {
-  return await skillsService.countAuthors();
+export async function countAuthorsPublic(cache: KVNamespace | null = null) {
+  return await skillsService.countAuthors(cache);
 }
 
 export async function getAuthorByHandle(input: { handle: string }) {
